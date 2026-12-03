@@ -6,11 +6,11 @@
 #define KEY_TOTAL_TIME 15
 
 #define PERSIST_KEY_STATE 0xF0C1
-#define STATE_MAGIC 0xF0C10001u
+#define STATE_MAGIC 0xF0C10002u
 #define PIN_MIN_SECONDS (15 * 60)
 
-#define VIBE_AUTO 0
-#define VIBE_OFF 255
+#define VIBE_AUTO 0u
+#define VIBE_OFF 0xFFFFFFFFu
 
 enum { MODE_DURATION = 0, MODE_UNTIL = 1 };
 enum {
@@ -28,7 +28,7 @@ typedef struct {
   uint32_t duration;          // total seconds
   uint32_t paused_remaining;  // seconds left while paused
   uint8_t  mode;              // MODE_DURATION / MODE_UNTIL
-  uint8_t  vibe_min;          // VIBE_AUTO / VIBE_OFF / minutes
+  uint32_t vibe_sec;         // VIBE_AUTO / VIBE_OFF / interval in seconds
   uint8_t  running;
   uint8_t  finished;
   uint8_t  alerted;           // end alarm already fired
@@ -38,7 +38,7 @@ static TimerState s_state;
 static Window *s_window;
 static StatusBarLayer *s_status;
 static TextLayer *s_top, *s_main, *s_sub, *s_hint;
-static char s_top_buf[40], s_main_buf[20], s_sub_buf[48], s_hint_buf[56];
+static char s_top_buf[40], s_main_buf[32], s_sub_buf[48], s_hint_buf[56];
 static int s_screen = SCR_MODE;
 static int s_setup_mode = MODE_DURATION;
 static uint32_t s_val_min = 25;   // setup value in minutes (duration, or HH:MM target)
@@ -50,11 +50,10 @@ static AppTimer *s_test_timer = NULL;   // vibe test on the vibe screen: vibrate
 static uint8_t s_alarm_active = 0;   // 1 while the end alarm should keep vibrating
 static uint8_t s_test_active = 0;    // 1 while the vibe test should keep vibrating
 static uint32_t s_vibe_cycle = 0;    // escalation step of the running vibration
-static uint32_t s_ramp_seg[1];       // scratch segment for custom vibe patterns
 
-static const uint8_t k_vibe_options[] = { VIBE_AUTO, VIBE_OFF, 1, 2, 5, 10, 15, 30 };
+static const uint32_t k_vibe_options[] = { VIBE_AUTO, VIBE_OFF, 30, 60, 90, 120, 150, 180, 300, 600, 900, 1800 };
 #define VIBE_OPTION_COUNT ((int)(sizeof(k_vibe_options) / sizeof(k_vibe_options[0])))
-#define APP_VERSION "1.10.0"
+#define APP_VERSION "1.11.0"
 
 static void refresh_clicks(void);
 static void test_stop(void);
@@ -80,19 +79,19 @@ static void state_load(void) {
   }
   memset(&s_state, 0, sizeof(s_state));
   s_state.magic = STATE_MAGIC;
-  s_state.vibe_min = VIBE_AUTO;
+  s_state.vibe_sec = VIBE_AUTO;
 }
 
 // Interval between reminder vibrations, in seconds.
 // Auto = min(10 min, duration / 10). Off = 0.
-static uint32_t effective_interval(uint32_t duration, uint8_t vibe_min) {
-  if (vibe_min == VIBE_OFF) return 0;
-  if (vibe_min == VIBE_AUTO) {
+static uint32_t effective_interval(uint32_t duration, uint32_t vibe_sec) {
+  if (vibe_sec == VIBE_OFF) return 0;
+  if (vibe_sec == VIBE_AUTO) {
     uint32_t i = duration / 10;
     if (i > 600) i = 600;
     return i;
   }
-  return (uint32_t)vibe_min * 60;
+  return vibe_sec;
 }
 
 static int32_t state_remaining(void) {
@@ -168,8 +167,7 @@ static void update_display(void) {
       snprintf(s_top_buf, sizeof(s_top_buf), "Focus Timer v%s", APP_VERSION);
       snprintf(s_main_buf, sizeof(s_main_buf),
                s_setup_mode == MODE_DURATION ? "Duration" : "Until time");
-      snprintf(s_sub_buf, sizeof(s_sub_buf),
-               s_setup_mode == MODE_DURATION ? "count down a length of time" : "count down to a clock time");
+      s_sub_buf[0] = '\0';
       snprintf(s_hint_buf, sizeof(s_hint_buf), "UP/DN choose  SEL next");
       break;
     case SCR_VALUE: {
@@ -190,12 +188,12 @@ static void update_display(void) {
       } else {
         snprintf(s_sub_buf, sizeof(s_sub_buf), "hours : minutes");
       }
-      snprintf(s_hint_buf, sizeof(s_hint_buf), "UP/DN 5 min  SEL next");
+      snprintf(s_hint_buf, sizeof(s_hint_buf), "UP/DN 1 min  SEL next");
       break;
     }
     case SCR_VIBE: {
       text_layer_set_font(s_main, safe_font(FONT_KEY_GOTHIC_28_BOLD));
-      uint8_t v = k_vibe_options[s_vibe_idx];
+      uint32_t v = k_vibe_options[s_vibe_idx];
       uint32_t dur = s_vibe_from_run ? s_state.duration : prospective_secs();
       uint32_t interval = effective_interval(dur, v);
       char ib[32];
@@ -215,7 +213,9 @@ static void update_display(void) {
         snprintf(s_main_buf, sizeof(s_main_buf), "Auto");
         snprintf(s_sub_buf, sizeof(s_sub_buf), "vibrates every %s", ib);
       } else {
-        snprintf(s_main_buf, sizeof(s_main_buf), "%d min", (int)v);
+        char vb[32];
+        format_interval(v, vb, sizeof(vb));
+        snprintf(s_main_buf, sizeof(s_main_buf), "%s", vb);
         snprintf(s_sub_buf, sizeof(s_sub_buf), "vibrates every %s", ib);
       }
       snprintf(s_hint_buf, sizeof(s_hint_buf),
@@ -235,7 +235,7 @@ static void update_display(void) {
         format_remaining(rem, s_main_buf, sizeof(s_main_buf));
       }
       char ib[32];
-      format_interval(effective_interval(s_state.duration, s_state.vibe_min), ib, sizeof(ib));
+      format_interval(effective_interval(s_state.duration, s_state.vibe_sec), ib, sizeof(ib));
       if (s_state.finished) {
         snprintf(s_sub_buf, sizeof(s_sub_buf), "done | vib %s", ib);
       } else if (s_state.running) {
@@ -277,18 +277,18 @@ static void update_display(void) {
   text_layer_set_text(s_hint, s_hint_buf);
 }
 
-// ----- escalating vibration -----
-// The motor is on/off only, so the "level" is the duty cycle: every cycle the
-// on-time grows until it fills the whole cycle (continuous buzz). The pattern
-// is re-enqueued forever, so it keeps vibrating until a button is pressed.
-#define VIBE_CYCLE_MS 500
+// ----- escalating alarm/test vibration (standard pulses only) -----
+// The motor is on/off with no real "level", so intensity escalates in steps:
+// short taps -> double taps -> long buzz. At the top step pulses are re-fired
+// faster than their own length, so they merge into one continuous buzz. The
+// chain is re-asserted by the 1 Hz tick as well, so it cannot stop until a
+// button is pressed.
+#define VIBE_CYCLE_MS 400
 static void ramp_vibe(void) {
-  uint32_t on = 80 + s_vibe_cycle * 90;        // 80, 170, 260, ... ms
-  if (on > VIBE_CYCLE_MS) on = VIBE_CYCLE_MS;  // cap: continuous buzz
+  if (s_vibe_cycle < 2) vibes_short_pulse();
+  else if (s_vibe_cycle < 4) vibes_double_pulse();
+  else vibes_long_pulse();
   s_vibe_cycle++;
-  s_ramp_seg[0] = on;
-  VibePattern pat = { .durations = s_ramp_seg, .num_segments = 1 };
-  vibes_enqueue_custom_pattern(pat);
 }
 
 // ----- end-of-timer alarm: escalating vibration until a button is pressed -----
@@ -299,10 +299,9 @@ static void alarm_pulse(void *ctx) {
 }
 static void alarm_start(void) {
   s_alarm_active = 1;
-  if (s_alarm_timer) return;
   s_vibe_cycle = 0;
   ramp_vibe();
-  s_alarm_timer = app_timer_register(VIBE_CYCLE_MS, alarm_pulse, NULL);
+  if (!s_alarm_timer) s_alarm_timer = app_timer_register(VIBE_CYCLE_MS, alarm_pulse, NULL);
 }
 static void alarm_stop(void) {
   s_alarm_active = 0;
@@ -347,7 +346,7 @@ static void start_timer(void) {
   s_state.finished = 0;
   s_state.alerted = 0;
   s_state.pin_id = 0;
-  s_state.vibe_min = k_vibe_options[s_vibe_idx];
+  s_state.vibe_sec = k_vibe_options[s_vibe_idx];
   s_last_vibe_mark = 0;
   state_save();
   if (secs >= PIN_MIN_SECONDS) send_pin(secs);
@@ -363,7 +362,7 @@ static void stop_timer(void) {
   send_delete_pin();
   memset(&s_state, 0, sizeof(s_state));
   s_state.magic = STATE_MAGIC;
-  s_state.vibe_min = k_vibe_options[s_vibe_idx];
+  s_state.vibe_sec = k_vibe_options[s_vibe_idx];
   state_save();
   s_screen = SCR_MODE;
   s_vibe_from_run = 0;
@@ -380,7 +379,7 @@ static void toggle_pause(void) {
   } else {
     s_state.end_time = (int32_t)now + (int32_t)s_state.paused_remaining;
     s_state.running = 1;
-    uint32_t interval = effective_interval(s_state.duration, s_state.vibe_min);
+    uint32_t interval = effective_interval(s_state.duration, s_state.vibe_sec);
     uint32_t elapsed = s_state.duration - s_state.paused_remaining;
     s_last_vibe_mark = interval ? elapsed / interval : 0;
   }
@@ -404,16 +403,14 @@ static void on_timer_end(void) {
 
 static void tick_handler(struct tm *tick_time, TimeUnits units_changed) {
   // The alarm / vibe test must keep vibrating until a button is pressed:
-  // if a pulse timer was ever lost, the 1 Hz tick restarts the chain.
-  if (s_alarm_active && !s_alarm_timer) {
-    s_vibe_cycle = 0;
+  // the 1 Hz tick re-asserts a pulse every second even if the chain was lost.
+  if (s_alarm_active) {
     ramp_vibe();
-    s_alarm_timer = app_timer_register(VIBE_CYCLE_MS, alarm_pulse, NULL);
+    if (!s_alarm_timer) s_alarm_timer = app_timer_register(VIBE_CYCLE_MS, alarm_pulse, NULL);
   }
-  if (s_test_active && !s_test_timer) {
-    s_vibe_cycle = 0;
+  if (s_test_active) {
     ramp_vibe();
-    s_test_timer = app_timer_register(VIBE_CYCLE_MS, test_pulse, NULL);
+    if (!s_test_timer) s_test_timer = app_timer_register(VIBE_CYCLE_MS, test_pulse, NULL);
   }
   if (s_state.running && !s_state.finished) {
     time_t now = time(NULL);
@@ -423,7 +420,7 @@ static void tick_handler(struct tm *tick_time, TimeUnits units_changed) {
       return;
     }
     uint32_t elapsed = s_state.duration - (uint32_t)rem;
-    uint32_t interval = effective_interval(s_state.duration, s_state.vibe_min);
+    uint32_t interval = effective_interval(s_state.duration, s_state.vibe_sec);
     if (interval >= 5) {
       uint32_t mark = elapsed / interval;
       if (mark > s_last_vibe_mark) {
@@ -438,6 +435,12 @@ static void tick_handler(struct tm *tick_time, TimeUnits units_changed) {
 // ----- SCR_MODE handlers -----
 static void mode_toggle(void) {
   s_setup_mode = (s_setup_mode == MODE_DURATION) ? MODE_UNTIL : MODE_DURATION;
+  if (s_setup_mode == MODE_UNTIL) {
+    // "Until time" starts at current time + 1 hour by default
+    time_t now = time(NULL);
+    struct tm *lt = localtime(&now);
+    s_val_min = (uint32_t)((lt->tm_hour * 60 + lt->tm_min + 60) % 1440);
+  }
   update_display();
 }
 static void mode_up(ClickRecognizerRef r, void *ctx) { mode_toggle(); }
@@ -459,7 +462,7 @@ static void mode_back(ClickRecognizerRef r, void *ctx) {
 
 // ----- SCR_VALUE handlers -----
 static void value_adjust(int delta) {
-  int32_t v = (int32_t)s_val_min + delta * 5;
+  int32_t v = (int32_t)s_val_min + delta;
   while (v < 0) v += 1440;
   v %= 1440;
   s_val_min = (uint32_t)v;
@@ -484,8 +487,8 @@ static void value_back(ClickRecognizerRef r, void *ctx) {
 static void vibe_adjust(int delta) {
   s_vibe_idx = (s_vibe_idx + delta + VIBE_OPTION_COUNT) % VIBE_OPTION_COUNT;
   if (s_vibe_from_run) {
-    s_state.vibe_min = k_vibe_options[s_vibe_idx];
-    uint32_t interval = effective_interval(s_state.duration, s_state.vibe_min);
+    s_state.vibe_sec = k_vibe_options[s_vibe_idx];
+    uint32_t interval = effective_interval(s_state.duration, s_state.vibe_sec);
     uint32_t elapsed = s_state.duration - (uint32_t)state_remaining();
     s_last_vibe_mark = interval ? elapsed / interval : 0;
     state_save();
@@ -535,7 +538,7 @@ static void run_up(ClickRecognizerRef r, void *ctx) {
   s_vibe_from_run = 1;
   s_vibe_idx = 0;
   for (int i = 0; i < VIBE_OPTION_COUNT; i++) {
-    if (k_vibe_options[i] == s_state.vibe_min) s_vibe_idx = i;
+    if (k_vibe_options[i] == s_state.vibe_sec) s_vibe_idx = i;
   }
   s_screen = SCR_VIBE;
   test_start();  // test vibe while the timer keeps running
@@ -653,7 +656,7 @@ static void init(void) {
   }
   s_vibe_idx = 0;
   for (int i = 0; i < VIBE_OPTION_COUNT; i++) {
-    if (k_vibe_options[i] == s_state.vibe_min) s_vibe_idx = i;
+    if (k_vibe_options[i] == s_state.vibe_sec) s_vibe_idx = i;
   }
   s_screen = (s_state.duration > 0) ? SCR_RUN : SCR_MODE;
 
