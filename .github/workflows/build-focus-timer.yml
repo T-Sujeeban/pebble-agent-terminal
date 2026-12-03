@@ -1,0 +1,50 @@
+name: Build Focus Timer
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'focus-timer/**'
+      - '.github/workflows/build-focus-timer.yml'
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install pebble-tool
+        run: pip install pebble-tool
+
+      - name: Install Pebble SDK
+        run: pebble sdk install latest
+
+      - name: Build .pbw
+        run: |
+          cd focus-timer
+          pebble build
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: focus-timer
+          path: focus-timer/build/focus-timer.pbw
+          retention-days: 30
+
+      - name: Create GitHub Release (on main push)
+        if: github.ref == 'refs/heads/main' && github.event_name == 'push'
+        uses: softprops/action-gh-release@v2
+        with:
+          files: focus-timer/build/focus-timer.pbw
+          tag_name: focus-timer-v${{ github.run_number }}
+          name: Focus Timer build ${{ github.run_number }}
+          draft: false
+          prerelease: true

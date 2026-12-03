@@ -1,0 +1,37 @@
+{
+  "name": "focus-timer",
+  "author": "Sujeeban Thuraisamy",
+  "version": "1.0.0",
+  "keywords": [
+    "pebble-app",
+    "timer",
+    "countdown"
+  ],
+  "private": true,
+  "dependencies": {},
+  "pebble": {
+    "displayName": "Focus Timer",
+    "uuid": "606ecf2c-134d-4f54-92d4-23b614f7d45e",
+    "sdkVersion": "3",
+    "enableMultiJS": true,
+    "targetPlatforms": [
+      "emery",
+      "gabbro"
+    ],
+    "watchapp": {
+      "watchface": false,
+      "hiddenApp": false,
+      "onlyShownOnCommunication": false
+    },
+    "messageKeys": {
+      "KEY_DURATION": 5,
+      "KEY_UNIQUEID": 10,
+      "KEY_TOTAL_TIME": 15
+    },
+    "resources": {
+      "media": []
+    },
+    "capabilities": [],
+    "versionLabel": "1.0.0"
+  }
+}
