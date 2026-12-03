@@ -47,6 +47,10 @@ static int s_vibe_from_run = 0;   // vibe screen opened from the run screen
 static uint32_t s_last_vibe_mark = 0;
 static AppTimer *s_alarm_timer = NULL;  // end-of-timer alarm: vibrates until a button is pressed
 static AppTimer *s_test_timer = NULL;   // vibe test on the vibe screen: vibrates until a button is pressed
+static uint8_t s_alarm_active = 0;   // 1 while the end alarm should keep vibrating
+static uint8_t s_test_active = 0;    // 1 while the vibe test should keep vibrating
+static uint32_t s_vibe_cycle = 0;    // escalation step of the running vibration
+static uint32_t s_ramp_seg[1];       // scratch segment for custom vibe patterns
 
 static const uint8_t k_vibe_options[] = { VIBE_AUTO, VIBE_OFF, 1, 2, 5, 10, 15, 30 };
 #define VIBE_OPTION_COUNT ((int)(sizeof(k_vibe_options) / sizeof(k_vibe_options[0])))
@@ -272,38 +276,62 @@ static void update_display(void) {
   text_layer_set_text(s_hint, s_hint_buf);
 }
 
-// ----- end-of-timer alarm: vibrates until a button is pressed -----
+// ----- escalating vibration -----
+// The motor is on/off only, so the "level" is the duty cycle: every cycle the
+// on-time grows until it fills the whole cycle (continuous buzz). The pattern
+// is re-enqueued forever, so it keeps vibrating until a button is pressed.
+#define VIBE_CYCLE_MS 500
+static void ramp_vibe(void) {
+  uint32_t on = 80 + s_vibe_cycle * 90;        // 80, 170, 260, ... ms
+  if (on > VIBE_CYCLE_MS) on = VIBE_CYCLE_MS;  // cap: continuous buzz
+  s_vibe_cycle++;
+  s_ramp_seg[0] = on;
+  VibePattern pat = { .durations = s_ramp_seg, .num_segments = 1 };
+  vibes_enqueue_custom_pattern(pat);
+}
+
+// ----- end-of-timer alarm: escalating vibration until a button is pressed -----
 static void alarm_pulse(void *ctx) {
-  vibes_long_pulse();
-  s_alarm_timer = app_timer_register(1500, alarm_pulse, NULL);
+  if (!s_alarm_active) return;
+  ramp_vibe();
+  s_alarm_timer = app_timer_register(VIBE_CYCLE_MS, alarm_pulse, NULL);
 }
 static void alarm_start(void) {
+  s_alarm_active = 1;
   if (s_alarm_timer) return;
-  vibes_long_pulse();
-  s_alarm_timer = app_timer_register(1500, alarm_pulse, NULL);
+  s_vibe_cycle = 0;
+  ramp_vibe();
+  s_alarm_timer = app_timer_register(VIBE_CYCLE_MS, alarm_pulse, NULL);
 }
 static void alarm_stop(void) {
+  s_alarm_active = 0;
   if (s_alarm_timer) {
     app_timer_cancel(s_alarm_timer);
     s_alarm_timer = NULL;
   }
+  vibes_cancel();
 }
 
-// ----- vibe test on the vibe screen: vibrates until a button is pressed -----
+// ----- vibe test on the vibe screen: escalating vibration until a button is pressed -----
 static void test_pulse(void *ctx) {
-  vibes_short_pulse();
-  s_test_timer = app_timer_register(1000, test_pulse, NULL);
+  if (!s_test_active) return;
+  ramp_vibe();
+  s_test_timer = app_timer_register(VIBE_CYCLE_MS, test_pulse, NULL);
 }
 static void test_start(void) {
   test_stop();
-  vibes_short_pulse();
-  s_test_timer = app_timer_register(1000, test_pulse, NULL);
+  s_test_active = 1;
+  s_vibe_cycle = 0;
+  ramp_vibe();
+  s_test_timer = app_timer_register(VIBE_CYCLE_MS, test_pulse, NULL);
 }
 static void test_stop(void) {
+  s_test_active = 0;
   if (s_test_timer) {
     app_timer_cancel(s_test_timer);
     s_test_timer = NULL;
   }
+  vibes_cancel();
 }
 
 static void start_timer(void) {
@@ -364,7 +392,8 @@ static void on_timer_end(void) {
   s_state.finished = 1;
   s_state.alerted = 1;
   state_save();
-  alarm_start();  // vibrates until a button is pressed
+  test_stop();    // do not double up the vibe test with the alarm
+  alarm_start();  // escalating vibration until a button is pressed
   if (s_screen != SCR_RUN) {
     s_screen = SCR_RUN;
     refresh_clicks();
@@ -373,6 +402,18 @@ static void on_timer_end(void) {
 }
 
 static void tick_handler(struct tm *tick_time, TimeUnits units_changed) {
+  // The alarm / vibe test must keep vibrating until a button is pressed:
+  // if a pulse timer was ever lost, the 1 Hz tick restarts the chain.
+  if (s_alarm_active && !s_alarm_timer) {
+    s_vibe_cycle = 0;
+    ramp_vibe();
+    s_alarm_timer = app_timer_register(VIBE_CYCLE_MS, alarm_pulse, NULL);
+  }
+  if (s_test_active && !s_test_timer) {
+    s_vibe_cycle = 0;
+    ramp_vibe();
+    s_test_timer = app_timer_register(VIBE_CYCLE_MS, test_pulse, NULL);
+  }
   if (s_state.running && !s_state.finished) {
     time_t now = time(NULL);
     int32_t rem = s_state.end_time - (int32_t)now;
