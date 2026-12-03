@@ -41,7 +41,7 @@ jobs:
             git config user.name "ci"
             git add focus-timer/build.log
             git commit -m "ci: failed build log" || true
-            git push origin HEAD:ci-build-logs || true
+            git push --force origin HEAD:ci-build-logs || true
           fi
           cat focus-timer/build.log
           exit "$rc"

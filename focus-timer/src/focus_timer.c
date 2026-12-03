@@ -111,11 +111,11 @@ static void format_interval(uint32_t secs, char *buf, size_t n) {
   if (secs == 0) {
     snprintf(buf, n, "off");
   } else if (secs >= 60 && secs % 60 == 0) {
-    snprintf(buf, n, "%lu m", (unsigned long)(secs / 60));
+    snprintf(buf, n, "%u m", (unsigned)(secs / 60));
   } else if (secs >= 60) {
-    snprintf(buf, n, "%lu m %lu s", (unsigned long)(secs / 60), (unsigned long)(secs % 60));
+    snprintf(buf, n, "%u m %u s", (unsigned)(secs / 60), (unsigned)(secs % 60));
   } else {
-    snprintf(buf, n, "%lu s", (unsigned long)secs);
+    snprintf(buf, n, "%u s", (unsigned)secs);
   }
 }
 
@@ -172,11 +172,11 @@ static void update_display(void) {
       snprintf(s_top_buf, sizeof(s_top_buf),
                s_setup_mode == MODE_DURATION ? "Duration" : "Until time");
       if (s_setup_mode == MODE_UNTIL) {
-        snprintf(s_main_buf, sizeof(s_main_buf), "%02lu:%02lu",
-                 (unsigned long)(s_val_min / 60), (unsigned long)(s_val_min % 60));
+        snprintf(s_main_buf, sizeof(s_main_buf), "%02d:%02d",
+                 (int)(s_val_min / 60), (int)(s_val_min % 60));
       } else {
-        snprintf(s_main_buf, sizeof(s_main_buf), "%lu:%02lu",
-                 (unsigned long)(s_val_min / 60), (unsigned long)(s_val_min % 60));
+        snprintf(s_main_buf, sizeof(s_main_buf), "%d:%02d",
+                 (int)(s_val_min / 60), (int)(s_val_min % 60));
       }
       if (s_setup_mode == MODE_UNTIL) {
         time_t now = time(NULL);
@@ -193,7 +193,7 @@ static void update_display(void) {
       uint8_t v = k_vibe_options[s_vibe_idx];
       uint32_t dur = s_vibe_from_run ? s_state.duration : prospective_secs();
       uint32_t interval = effective_interval(dur, v);
-      char ib[24];
+      char ib[32];
       format_interval(interval, ib, sizeof(ib));
       if (s_vibe_from_run) {
         int32_t rem = state_remaining();
@@ -210,7 +210,7 @@ static void update_display(void) {
         snprintf(s_main_buf, sizeof(s_main_buf), "Auto");
         snprintf(s_sub_buf, sizeof(s_sub_buf), "vibrates every %s", ib);
       } else {
-        snprintf(s_main_buf, sizeof(s_main_buf), "%lu min", (unsigned long)v);
+        snprintf(s_main_buf, sizeof(s_main_buf), "%d min", (int)v);
         snprintf(s_sub_buf, sizeof(s_sub_buf), "vibrates every %s", ib);
       }
       snprintf(s_hint_buf, sizeof(s_hint_buf),
@@ -229,7 +229,7 @@ static void update_display(void) {
       } else {
         format_remaining(rem, s_main_buf, sizeof(s_main_buf));
       }
-      char ib[24];
+      char ib[32];
       format_interval(effective_interval(s_state.duration, s_state.vibe_min), ib, sizeof(ib));
       if (s_state.finished) {
         snprintf(s_sub_buf, sizeof(s_sub_buf), "done | vib %s", ib);
