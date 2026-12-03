@@ -32,18 +32,24 @@ jobs:
 
       - name: Build .pbw
         run: |
+          set +e
+          pebble --version
           cd focus-timer
-          rc=0
-          pebble build > build.log 2>&1 || rc=$?
+          pebble build > build.log 2>&1
+          rc=$?
+          cd "$GITHUB_WORKSPACE"
           if [ "$rc" -ne 0 ]; then
-            cd "$GITHUB_WORKSPACE"
+            echo "::error title=pebble build failed::exit code $rc"
+            lines=$(grep -E "error:|Error|failed|Traceback|not found" focus-timer/build.log | head -25)
+            if [ -z "$lines" ]; then lines=$(head -25 focus-timer/build.log); fi
+            echo "$lines" | sed -e "s/%/%25/g" -e "s/\r/%0D/g" | while IFS= read -r line; do echo "::error::$line"; done
             git config user.email "ci@localhost"
             git config user.name "ci"
-            git add focus-timer/build.log
-            git commit -m "ci: failed build log" || true
+            git add -f focus-timer/build.log
+            git commit -m "ci: failed build log run $GITHUB_RUN_NUMBER" || true
             git push --force origin HEAD:ci-build-logs || true
           fi
-          cat focus-timer/build.log
+          tail -80 focus-timer/build.log
           exit "$rc"
 
       - name: Upload artifact
