@@ -1,5 +1,6 @@
 // Focus Timer - timeline pin bridge (adapted from coredevices/pebble-timer)
-var API_URL_ROOT = 'https://timeline-api.getpebble.com/';
+// Rebble/CoreApp timeline API (the old timeline-api.getpebble.com is shut down).
+var API_URL_ROOT = 'https://timeline-api.rebble.io/';
 
 var timerPIN = {
   id: '',

@@ -13,7 +13,7 @@
 #define VIBE_OFF 255
 
 enum { MODE_DURATION = 0, MODE_UNTIL = 1 };
-enum { ROW_MODE = 0, ROW_VALUE = 1, ROW_VIBE = 2, ROW_COUNT = 3 };
+enum { ROW_MODE = 0, ROW_VALUE = 1, ROW_VIBE = 2, ROW_START = 3, ROW_COUNT = 4 };
 enum { SCREEN_SETUP = 0, SCREEN_RUN = 1 };
 
 typedef struct {
@@ -35,7 +35,7 @@ static StatusBarLayer *s_status;
 static TextLayer *s_top, *s_main, *s_sub, *s_hint;
 static char s_top_buf[40], s_main_buf[16], s_sub_buf[48], s_hint_buf[56];
 static int s_screen = SCREEN_SETUP;
-static int s_row = ROW_VALUE;
+static int s_row = ROW_MODE;
 static uint32_t s_val_min = 25;   // setup value in minutes (duration, or HH:MM target)
 static int s_setup_mode = MODE_DURATION;
 static int s_setup_vibe_idx = 0;
@@ -44,6 +44,15 @@ static AppTimer *s_pulse_timer = NULL;
 
 static const uint8_t k_vibe_options[] = { VIBE_AUTO, VIBE_OFF, 1, 2, 5, 10, 15, 30 };
 #define VIBE_OPTION_COUNT ((int)(sizeof(k_vibe_options) / sizeof(k_vibe_options[0])))
+
+// fonts_get_system_font() returns NULL for fonts the firmware doesn't bundle;
+// passing NULL to text_layer_set_font() hard-faults, so always fall back.
+static GFont safe_font(const char *key) {
+  GFont f = fonts_get_system_font(key);
+  if (!f) f = fonts_get_system_font(FONT_KEY_GOTHIC_28_BOLD);
+  if (!f) f = fonts_get_system_font(FONT_KEY_GOTHIC_14);
+  return f;
+}
 
 static void state_save(void) {
   s_state.magic = STATE_MAGIC;
@@ -114,8 +123,8 @@ static void send_delete_pin(void) {
 }
 
 static void apply_row_highlight(int row) {
-  TextLayer *rows[3] = { s_top, s_main, s_sub };
-  for (int i = 0; i < 3; i++) {
+  TextLayer *rows[ROW_COUNT] = { s_top, s_main, s_sub, s_hint };
+  for (int i = 0; i < ROW_COUNT; i++) {
     if (i == row) {
       text_layer_set_background_color(rows[i], GColorWhite);
       text_layer_set_text_color(rows[i], GColorBlack);
@@ -135,11 +144,10 @@ static void update_display(void) {
     int32_t rem = state_remaining();
     if (s_state.finished || rem <= 0) {
       snprintf(s_main_buf, sizeof(s_main_buf), "DONE");
-      text_layer_set_font(s_main, fonts_get_system_font(FONT_KEY_BITHAM_30_BLACK));
+      text_layer_set_font(s_main, safe_font(FONT_KEY_BITHAM_30_BLACK));
     } else {
       format_remaining(rem, s_main_buf, sizeof(s_main_buf));
-      text_layer_set_font(s_main, fonts_get_system_font(
-          rem >= 3600 ? FONT_KEY_BITHAM_34_MEDIUM_NUMBERS : FONT_KEY_LECO_42_NUMBERS));
+      text_layer_set_font(s_main, safe_font(FONT_KEY_LECO_42_NUMBERS));
     }
 
     time_t et = (time_t)s_state.end_time;
@@ -151,9 +159,9 @@ static void update_display(void) {
     if (interval == 0) {
       snprintf(vib_buf, sizeof(vib_buf), "vib off");
     } else if (interval % 60 == 0) {
-      snprintf(vib_buf, sizeof(vib_buf), "vib %lum", (unsigned long)(interval / 60));
+      snprintf(vib_buf, sizeof(vib_buf), "vib %lu m", (unsigned long)(interval / 60));
     } else {
-      snprintf(vib_buf, sizeof(vib_buf), "vib %lus", (unsigned long)interval);
+      snprintf(vib_buf, sizeof(vib_buf), "vib %lu s", (unsigned long)interval);
     }
     snprintf(s_sub_buf, sizeof(s_sub_buf), "ends %s | %s", end_buf, vib_buf);
 
@@ -168,20 +176,29 @@ static void update_display(void) {
   } else {
     snprintf(s_top_buf, sizeof(s_top_buf), "Mode: %s",
              s_setup_mode == MODE_DURATION ? "Duration" : "Until time");
-    snprintf(s_main_buf, sizeof(s_main_buf), "%lu:%02lu",
-             (unsigned long)(s_val_min / 60), (unsigned long)(s_val_min % 60));
-    text_layer_set_font(s_main, fonts_get_system_font(FONT_KEY_LECO_42_NUMBERS));
+    if (s_setup_mode == MODE_UNTIL) {
+      snprintf(s_main_buf, sizeof(s_main_buf), "%02lu:%02lu",
+               (unsigned long)(s_val_min / 60), (unsigned long)(s_val_min % 60));
+    } else {
+      snprintf(s_main_buf, sizeof(s_main_buf), "%lu:%02lu",
+               (unsigned long)(s_val_min / 60), (unsigned long)(s_val_min % 60));
+    }
+    text_layer_set_font(s_main, safe_font(FONT_KEY_LECO_42_NUMBERS));
     uint8_t v = k_vibe_options[s_setup_vibe_idx];
     uint32_t interval = effective_interval(s_val_min * 60, v);
     if (v == VIBE_OFF) {
       snprintf(s_sub_buf, sizeof(s_sub_buf), "Vibe: off");
     } else if (v == VIBE_AUTO) {
-      if (interval >= 60) snprintf(s_sub_buf, sizeof(s_sub_buf), "Vibe: auto %lumm", (unsigned long)(interval / 60));
-      else snprintf(s_sub_buf, sizeof(s_sub_buf), "Vibe: auto %lus", (unsigned long)interval);
+      if (interval >= 60) snprintf(s_sub_buf, sizeof(s_sub_buf), "Vibe: auto %lu m", (unsigned long)(interval / 60));
+      else snprintf(s_sub_buf, sizeof(s_sub_buf), "Vibe: auto %lu s", (unsigned long)interval);
     } else {
-      snprintf(s_sub_buf, sizeof(s_sub_buf), "Vibe: %lumm", (unsigned long)v);
+      snprintf(s_sub_buf, sizeof(s_sub_buf), "Vibe: %lu m", (unsigned long)v);
     }
-    snprintf(s_hint_buf, sizeof(s_hint_buf), "UP/DN edit  SEL next");
+    if (s_row == ROW_START) {
+      snprintf(s_hint_buf, sizeof(s_hint_buf), "SEL start timer");
+    } else {
+      snprintf(s_hint_buf, sizeof(s_hint_buf), "UP/DN edit  SEL next");
+    }
     apply_row_highlight(s_row);
   }
   text_layer_set_text(s_top, s_top_buf);
@@ -319,6 +336,7 @@ static void run_up_click(ClickRecognizerRef r, void *ctx) { restart_timer(); }
 static void run_down_click(ClickRecognizerRef r, void *ctx) { add_minute(); }
 static void run_back_click(ClickRecognizerRef r, void *ctx) {
   s_screen = SCREEN_SETUP;
+  s_row = ROW_MODE;
   update_display();
   refresh_clicks();
 }
@@ -335,6 +353,7 @@ static void setup_adjust(int delta) {
   } else if (s_row == ROW_VIBE) {
     s_setup_vibe_idx = (s_setup_vibe_idx + delta + VIBE_OPTION_COUNT) % VIBE_OPTION_COUNT;
   }
+  // ROW_START: nothing to adjust
   update_display();
 }
 static void setup_up_click(ClickRecognizerRef r, void *ctx) { setup_adjust(+1); }
@@ -378,6 +397,10 @@ static void refresh_clicks(void) {
 }
 
 static void window_load(Window *window) {
+  // Window background defaults to GColorWhite: without this, white text is
+  // invisible (blank screen).
+  window_set_background_color(window, GColorBlack);
+
   Layer *root = window_get_root_layer(window);
   GRect b = layer_get_bounds(root);
   int16_t w = b.size.w;
@@ -399,10 +422,10 @@ static void window_load(Window *window) {
     text_layer_set_overflow_mode(all[i], GTextOverflowModeTrailingEllipsis);
     layer_add_child(root, text_layer_get_layer(all[i]));
   }
-  text_layer_set_font(s_top, fonts_get_system_font(FONT_KEY_GOTHIC_28_BOLD));
-  text_layer_set_font(s_main, fonts_get_system_font(FONT_KEY_LECO_42_NUMBERS));
-  text_layer_set_font(s_sub, fonts_get_system_font(FONT_KEY_ROBOTO_CONDENSED_21));
-  text_layer_set_font(s_hint, fonts_get_system_font(FONT_KEY_ROBOTO_CONDENSED_21));
+  text_layer_set_font(s_top, safe_font(FONT_KEY_GOTHIC_28_BOLD));
+  text_layer_set_font(s_main, safe_font(FONT_KEY_LECO_42_NUMBERS));
+  text_layer_set_font(s_sub, safe_font(FONT_KEY_ROBOTO_CONDENSED_21));
+  text_layer_set_font(s_hint, safe_font(FONT_KEY_ROBOTO_CONDENSED_21));
 
   window_set_click_config_provider(window, click_config_provider);
 }
@@ -433,6 +456,7 @@ static void init(void) {
   s_screen = (s_state.duration > 0) ? SCREEN_RUN : SCREEN_SETUP;
 
   s_window = window_create();
+  window_set_background_color(s_window, GColorBlack);
   window_set_window_handlers(s_window, (WindowHandlers) {
     .load = window_load,
     .unload = window_unload,

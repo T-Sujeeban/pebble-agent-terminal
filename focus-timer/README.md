@@ -10,13 +10,12 @@ Run screen:
 - Center: time remaining, huge LCD digits (MM:SS, or H:MM:SS above 1 h)
 - Bottom: end time and reminder-vibe interval, plus button hints
 
-Setup screen (when no timer exists): three rows you edit with UP/DOWN, move through with SELECT:
+Setup screen (when no timer exists): four rows you edit with UP/DOWN, move through with SELECT:
 
 1. Mode: Duration (count down a length) or Until time (count down to a clock time today/tomorrow)
-2. Value: H:MM (UP/DOWN step 5 min, hold to repeat)
+2. Value: H:MM in Duration mode, HH:MM in Until mode (UP/DOWN step 5 min, hold to repeat)
 3. Vibe: reminder vibration interval - Auto, off, 1, 2, 5, 10, 15 or 30 min
-
-SELECT on the last row (or long-press SELECT) starts the timer.
+4. Start: SELECT (or long-press SELECT anywhere) starts the timer
 
 ## Reminder vibration ("Vibe")
 
