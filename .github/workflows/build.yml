@@ -20,8 +20,11 @@ jobs:
         with:
           python-version: '3.12'
 
+      - name: Install uv (pebble-tool 5.1+ builds the SDK venv with uv)
+        run: pipx install uv
+
       - name: Install pebble-tool
-        run: pip install pebble-tool
+        run: pipx install pebble-tool
 
       - name: Install Pebble SDK
         run: pebble sdk install latest
