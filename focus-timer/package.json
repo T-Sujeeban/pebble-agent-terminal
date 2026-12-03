@@ -32,6 +32,7 @@
       "media": []
     },
     "capabilities": [],
-    "versionLabel": "1.0.0"
+    "versionLabel": "1.0.0",
+    "manifestVersion": 1
   }
 }

@@ -135,11 +135,11 @@ static void update_display(void) {
     int32_t rem = state_remaining();
     if (s_state.finished || rem <= 0) {
       snprintf(s_main_buf, sizeof(s_main_buf), "DONE");
-      text_layer_set_font(s_main, fonts_get_system_font(FONT_KEY_GOTHAM_42_BOLD));
+      text_layer_set_font(s_main, fonts_get_system_font(FONT_KEY_BITHAM_30_BLACK));
     } else {
       format_remaining(rem, s_main_buf, sizeof(s_main_buf));
       text_layer_set_font(s_main, fonts_get_system_font(
-          rem >= 3600 ? FONT_KEY_GOTHAM_34_MEDIUM : FONT_KEY_BITHAM_42_BOLD));
+          rem >= 3600 ? FONT_KEY_BITHAM_34_MEDIUM_NUMBERS : FONT_KEY_LECO_42_NUMBERS));
     }
 
     time_t et = (time_t)s_state.end_time;
@@ -170,7 +170,7 @@ static void update_display(void) {
              s_setup_mode == MODE_DURATION ? "Duration" : "Until time");
     snprintf(s_main_buf, sizeof(s_main_buf), "%lu:%02lu",
              (unsigned long)(s_val_min / 60), (unsigned long)(s_val_min % 60));
-    text_layer_set_font(s_main, fonts_get_system_font(FONT_KEY_BITHAM_42_BOLD));
+    text_layer_set_font(s_main, fonts_get_system_font(FONT_KEY_LECO_42_NUMBERS));
     uint8_t v = k_vibe_options[s_setup_vibe_idx];
     uint32_t interval = effective_interval(s_val_min * 60, v);
     if (v == VIBE_OFF) {
@@ -273,7 +273,7 @@ static void add_minute(void) {
 }
 
 static void pulse_again(void *ctx) {
-  vibes_long();
+  vibes_long_pulse();
   s_pulse_timer = NULL;
 }
 
@@ -287,7 +287,7 @@ static void on_timer_end(void) {
   s_state.finished = 1;
   s_state.alerted = 1;
   state_save();
-  vibes_long();
+  vibes_long_pulse();
   s_pulse_timer = app_timer_register(1200, pulse_first, NULL);
   update_display();
 }
@@ -306,7 +306,7 @@ static void tick_handler(struct tm *tick_time, TimeUnits units_changed) {
       uint32_t mark = elapsed / interval;
       if (mark > s_last_vibe_mark) {
         s_last_vibe_mark = mark;
-        vibes_short();
+        vibes_short_pulse();
       }
     }
   }
@@ -399,8 +399,8 @@ static void window_load(Window *window) {
     text_layer_set_overflow_mode(all[i], GTextOverflowModeTrailingEllipsis);
     layer_add_child(root, text_layer_get_layer(all[i]));
   }
-  text_layer_set_font(s_top, fonts_get_system_font(FONT_KEY_GOTHAM_28_BOLD));
-  text_layer_set_font(s_main, fonts_get_system_font(FONT_KEY_BITHAM_42_BOLD));
+  text_layer_set_font(s_top, fonts_get_system_font(FONT_KEY_GOTHIC_28_BOLD));
+  text_layer_set_font(s_main, fonts_get_system_font(FONT_KEY_LECO_42_NUMBERS));
   text_layer_set_font(s_sub, fonts_get_system_font(FONT_KEY_ROBOTO_CONDENSED_21));
   text_layer_set_font(s_hint, fonts_get_system_font(FONT_KEY_ROBOTO_CONDENSED_21));
 
@@ -449,8 +449,8 @@ static void init(void) {
   if (s_state.finished && !s_state.alerted) {
     s_state.alerted = 1;
     state_save();
-    vibes_long();
-    vibes_short();
+    vibes_long_pulse();
+    vibes_short_pulse();
   }
 }
 
