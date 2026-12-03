@@ -1,0 +1,44 @@
+Setting top to                           : /home/runner/work/pebble-agent-terminal/pebble-agent-terminal/focus-timer 
+Setting out to                           : /home/runner/work/pebble-agent-terminal/pebble-agent-terminal/focus-timer/build 
+Checking for program 'webpack'           : /home/runner/.local/share/pebble-sdk/SDKs/current/node_modules/.bin/webpack 
+Found Pebble SDK for gabbro in:          : /home/runner/.local/share/pebble-sdk/SDKs/current/sdk-core/pebble/gabbro 
+Checking for program 'gcc, cc'           : /home/runner/.local/share/pebble-sdk/SDKs/4.44/toolchain/arm-none-eabi/bin/arm-none-eabi-gcc 
+Checking for program 'ar'                : /home/runner/.local/share/pebble-sdk/SDKs/4.44/toolchain/arm-none-eabi/bin/arm-none-eabi-ar 
+Found Pebble SDK for emery in:           : /home/runner/.local/share/pebble-sdk/SDKs/current/sdk-core/pebble/emery 
+Checking for program 'gcc, cc'           : /home/runner/.local/share/pebble-sdk/SDKs/4.44/toolchain/arm-none-eabi/bin/arm-none-eabi-gcc 
+Checking for program 'ar'                : /home/runner/.local/share/pebble-sdk/SDKs/4.44/toolchain/arm-none-eabi/bin/arm-none-eabi-ar 
+'configure' finished successfully (0.052s)
+Waf: Entering directory `/home/runner/work/pebble-agent-terminal/pebble-agent-terminal/focus-timer/build'
+[1/3] Creating message_key_json:  -> build/js/message_keys.json
+[2/3] Creating message_key_definitions:  -> build/src/message_keys.auto.c
+[3/3] Creating message_key_header:  -> build/include/message_keys.auto.h
+[ 4/16] Creating gabbro | resource_ball:  -> build/gabbro/system_resources.resball
+[ 5/16] Creating gabbro | /home/runner/work/pebble-agent-terminal/pebble-agent-terminal/focus-timer/build/gabbro/appinfo.auto.c:  -> build/gabbro/appinfo.auto.c
+[ 6/16] Compiling gabbro | subst: ../../../../.local/share/pebble-sdk/SDKs/current/sdk-core/pebble/common/pebble_app.ld.template -> build/gabbro/pebble_app.ld.auto
+[ 7/16] Compiling gabbro | c: build/src/message_keys.auto.c -> build/src/message_keys.auto.c.16.o
+[ 8/16] Creating gabbro | /home/runner/work/pebble-agent-terminal/pebble-agent-terminal/focus-timer/build/appinfo.json:  -> build/appinfo.json
+[ 9/16] Compiling gabbro | generate_resource_id_definitions: build/gabbro/system_resources.resball -> build/gabbro/src/resource_ids.auto.c
+[10/16] Compiling gabbro | generate_pbpack: build/gabbro/system_resources.resball -> build/gabbro/app_resources.pbpack
+[11/16] Compiling gabbro | generate_resource_id_header: build/gabbro/system_resources.resball -> build/gabbro/src/resource_ids.auto.h
+[12/16] Compiling gabbro | c: src/focus_timer.c -> build/src/focus_timer.c.16.o
+[13/16] Compiling gabbro | c: build/gabbro/appinfo.auto.c -> build/gabbro/appinfo.auto.c.16.o
+[14/16] Compiling gabbro | c: build/gabbro/src/resource_ids.auto.c -> build/gabbro/src/resource_ids.auto.c.16.o
+../src/focus_timer.c: In function 'test_start':
+../src/focus_timer.c:297:3: error: implicit declaration of function 'test_stop'; did you mean 'test_start'? [-Wimplicit-function-declaration]
+  297 |   test_stop();
+      |   ^~~~~~~~~
+      |   test_start
+../src/focus_timer.c: At top level:
+../src/focus_timer.c:301:13: error: conflicting types for 'test_stop'; have 'void(void)' [-Werror]
+  301 | static void test_stop(void) {
+      |             ^~~~~~~~~
+../src/focus_timer.c:301:13: error: static declaration of 'test_stop' follows non-static declaration
+../src/focus_timer.c:297:3: note: previous implicit declaration of 'test_stop' with type 'void(void)'
+  297 |   test_stop();
+      |   ^~~~~~~~~
+cc1: all warnings being treated as errors
+
+Waf: Leaving directory `/home/runner/work/pebble-agent-terminal/pebble-agent-terminal/focus-timer/build'
+Build failed
+ -> task in 'gabbro/pebble-app.elf' failed with exit status 1 (run with -v to display more information)
+Build failed.
