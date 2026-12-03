@@ -54,6 +54,7 @@ static uint32_t s_ramp_seg[1];       // scratch segment for custom vibe patterns
 
 static const uint8_t k_vibe_options[] = { VIBE_AUTO, VIBE_OFF, 1, 2, 5, 10, 15, 30 };
 #define VIBE_OPTION_COUNT ((int)(sizeof(k_vibe_options) / sizeof(k_vibe_options[0])))
+#define APP_VERSION "1.10.0"
 
 static void refresh_clicks(void);
 static void test_stop(void);
@@ -164,7 +165,7 @@ static void update_display(void) {
   switch (s_screen) {
     case SCR_MODE:
       text_layer_set_font(s_main, safe_font(FONT_KEY_GOTHIC_28_BOLD));
-      snprintf(s_top_buf, sizeof(s_top_buf), "Focus Timer");
+      snprintf(s_top_buf, sizeof(s_top_buf), "Focus Timer v%s", APP_VERSION);
       snprintf(s_main_buf, sizeof(s_main_buf),
                s_setup_mode == MODE_DURATION ? "Duration" : "Until time");
       snprintf(s_sub_buf, sizeof(s_sub_buf),
