@@ -2,38 +2,29 @@
 
 A countdown timer watch app for PebbleOS (Pebble Time 2 / emery, Round 2 / gabbro).
 
-## Display
+## Flow
 
-Run screen:
+Setup is three screens in a row (BACK goes to the previous screen):
 
-- Top line: current time (HH:MM), medium size
-- Center: time remaining, huge LCD digits (MM:SS, or H:MM:SS above 1 h)
-- Bottom: end time and reminder-vibe interval, plus button hints
+1. **Mode**: `Duration` (count down a length of time) or `Until time` (count down to a clock time today/tomorrow). UP/DN to choose, SELECT next. Long-press SELECT starts immediately.
+2. **Value**: the duration as H:MM, or the target clock time as HH:MM (shows the current time underneath). UP/DN step 5 min (hold to repeat), SELECT next.
+3. **Vibe**: reminder vibration interval - `Auto`, `off`, 1, 2, 5, 10, 15, 30 min. UP/DN changes it and the watch starts test-vibrating; SELECT starts the timer (long-press SELECT also works).
 
-Setup screen (when no timer exists): four rows you edit with UP/DOWN, move through with SELECT:
+Then the **run screen** starts: current time on top, time remaining huge in the middle, `ends HH:MM | vib …` below.
 
-1. Mode: Duration (count down a length) or Until time (count down to a clock time today/tomorrow)
-2. Value: H:MM in Duration mode, HH:MM in Until mode (UP/DOWN step 5 min, hold to repeat)
-3. Vibe: reminder vibration interval - Auto, off, 1, 2, 5, 10, 15 or 30 min
-4. Start: SELECT (or long-press SELECT anywhere) starts the timer
+## Vibration ("Vibe")
 
-## Reminder vibration ("Vibe")
-
-While the timer runs, the watch vibrates once every interval so you do not have to look at it.
-
-- Auto (default): every min(10 min, duration / 10). E.g. a 25 min timer vibrates every 2 min 30 s; a 2 h timer every 10 min.
-- Off or a fixed interval (1/2/5/10/15/30 min) can be chosen instead.
-
-The final alarm is a long + double-pulse vibration when the timer reaches zero.
-
-Note: a Pebble app only runs while open, so interval vibes happen while the app is on screen. Timers of 15 min or more also push a timeline pin that fires at the end time even if the app is closed, and reopening the app after the end time vibrates once and shows DONE.
+- While the timer runs, the watch vibrates once every interval. Auto (default) = every min(10 min, duration/10), e.g. a 25 min timer vibrates every 2 m 30 s.
+- On the vibe screen the watch **test-vibrates until you press a button** (UP/DN re-tests the newly selected interval).
+- When the timer reaches zero, the watch **alarms (repeating vibration) until any button is pressed**; SELECT then clears back to the mode screen.
 
 ## Run screen buttons
 
-- SELECT: pause / resume (restart when finished)
-- UP: restart
-- DOWN: +1 minute (or clear the finished timer)
-- BACK: back to setup (timer keeps its persisted end time)
+- **SELECT**: pause / resume (when finished: clear and go back to the mode screen)
+- **UP**: open the vibe screen to change/test the interval (the timer keeps running, it does not pause; SELECT or BACK returns to the timer)
+- **BACK**: stop confirmation screen - the timer keeps running there too; SELECT stops the timer (deletes the timeline pin, back to the mode screen), BACK returns to the timer
+
+Note: a Pebble app only runs while open, so interval vibes happen while the app is on screen. Timers of 15 min or more also push a timeline pin that fires at the end time even if the app is closed, and reopening the app after the end time starts the alarm (vibrates until a button is pressed) and shows DONE.
 
 ## Build (fully on GitHub)
 

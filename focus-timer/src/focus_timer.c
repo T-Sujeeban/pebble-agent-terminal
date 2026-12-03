@@ -13,8 +13,13 @@
 #define VIBE_OFF 255
 
 enum { MODE_DURATION = 0, MODE_UNTIL = 1 };
-enum { ROW_MODE = 0, ROW_VALUE = 1, ROW_VIBE = 2, ROW_START = 3, ROW_COUNT = 4 };
-enum { SCREEN_SETUP = 0, SCREEN_RUN = 1 };
+enum {
+  SCR_MODE = 0,  // choose Duration vs Until time
+  SCR_VALUE = 1, // set the value
+  SCR_VIBE = 2,  // set / test the vibration interval
+  SCR_RUN = 3,   // timer display
+  SCR_STOP = 4   // stop confirmation (timer keeps running here)
+};
 
 typedef struct {
   uint32_t magic;
@@ -26,24 +31,27 @@ typedef struct {
   uint8_t  vibe_min;          // VIBE_AUTO / VIBE_OFF / minutes
   uint8_t  running;
   uint8_t  finished;
-  uint8_t  alerted;           // end vibration already fired
+  uint8_t  alerted;           // end alarm already fired
 } TimerState;
 
 static TimerState s_state;
 static Window *s_window;
 static StatusBarLayer *s_status;
 static TextLayer *s_top, *s_main, *s_sub, *s_hint;
-static char s_top_buf[40], s_main_buf[16], s_sub_buf[48], s_hint_buf[56];
-static int s_screen = SCREEN_SETUP;
-static int s_row = ROW_MODE;
-static uint32_t s_val_min = 25;   // setup value in minutes (duration, or HH:MM target)
+static char s_top_buf[40], s_main_buf[20], s_sub_buf[48], s_hint_buf[56];
+static int s_screen = SCR_MODE;
 static int s_setup_mode = MODE_DURATION;
-static int s_setup_vibe_idx = 0;
+static uint32_t s_val_min = 25;   // setup value in minutes (duration, or HH:MM target)
+static int s_vibe_idx = 0;
+static int s_vibe_from_run = 0;   // vibe screen opened from the run screen
 static uint32_t s_last_vibe_mark = 0;
-static AppTimer *s_pulse_timer = NULL;
+static AppTimer *s_alarm_timer = NULL;  // end-of-timer alarm: vibrates until a button is pressed
+static AppTimer *s_test_timer = NULL;   // vibe test on the vibe screen: vibrates until a button is pressed
 
 static const uint8_t k_vibe_options[] = { VIBE_AUTO, VIBE_OFF, 1, 2, 5, 10, 15, 30 };
 #define VIBE_OPTION_COUNT ((int)(sizeof(k_vibe_options) / sizeof(k_vibe_options[0])))
+
+static void refresh_clicks(void);
 
 // fonts_get_system_font() returns NULL for fonts the firmware doesn't bundle;
 // passing NULL to text_layer_set_font() hard-faults, so always fall back.
@@ -98,6 +106,18 @@ static void format_remaining(int32_t rem, char *buf, size_t n) {
   }
 }
 
+static void format_interval(uint32_t secs, char *buf, size_t n) {
+  if (secs == 0) {
+    snprintf(buf, n, "off");
+  } else if (secs >= 60 && secs % 60 == 0) {
+    snprintf(buf, n, "%lu m", (unsigned long)(secs / 60));
+  } else if (secs >= 60) {
+    snprintf(buf, n, "%lu m %lu s", (unsigned long)(secs / 60), (unsigned long)(secs % 60));
+  } else {
+    snprintf(buf, n, "%lu s", (unsigned long)secs);
+  }
+}
+
 static void send_pin(uint32_t secs) {
   DictionaryIterator *iter;
   if (app_message_outbox_begin(&iter) != APP_MSG_OK) return;
@@ -122,84 +142,128 @@ static void send_delete_pin(void) {
   app_message_outbox_send();
 }
 
-static void apply_row_highlight(int row) {
-  TextLayer *rows[ROW_COUNT] = { s_top, s_main, s_sub, s_hint };
-  for (int i = 0; i < ROW_COUNT; i++) {
-    if (i == row) {
-      text_layer_set_background_color(rows[i], GColorWhite);
-      text_layer_set_text_color(rows[i], GColorBlack);
-    } else {
-      text_layer_set_background_color(rows[i], GColorClear);
-      text_layer_set_text_color(rows[i], GColorWhite);
-    }
+// Duration the setup screens would produce right now.
+static uint32_t prospective_secs(void) {
+  if (s_setup_mode == MODE_DURATION) {
+    uint32_t secs = s_val_min * 60;
+    return secs < 60 ? 60 : secs;
   }
+  time_t now = time(NULL);
+  struct tm *lt = localtime(&now);
+  int32_t diff = (int32_t)s_val_min - (lt->tm_hour * 60 + lt->tm_min);
+  if (diff <= 0) diff += 24 * 60;
+  return (uint32_t)diff * 60;
 }
 
 static void update_display(void) {
-  if (s_screen == SCREEN_RUN) {
-    time_t now = time(NULL);
-    struct tm *lt = localtime(&now);
-    strftime(s_top_buf, sizeof(s_top_buf), "%H:%M", lt);
-
-    int32_t rem = state_remaining();
-    if (s_state.finished || rem <= 0) {
-      snprintf(s_main_buf, sizeof(s_main_buf), "DONE");
-      text_layer_set_font(s_main, safe_font(FONT_KEY_BITHAM_30_BLACK));
-    } else {
-      format_remaining(rem, s_main_buf, sizeof(s_main_buf));
+  switch (s_screen) {
+    case SCR_MODE:
+      text_layer_set_font(s_main, safe_font(FONT_KEY_GOTHIC_28_BOLD));
+      snprintf(s_top_buf, sizeof(s_top_buf), "Focus Timer");
+      snprintf(s_main_buf, sizeof(s_main_buf),
+               s_setup_mode == MODE_DURATION ? "Duration" : "Until time");
+      snprintf(s_sub_buf, sizeof(s_sub_buf),
+               s_setup_mode == MODE_DURATION ? "count down a length of time" : "count down to a clock time");
+      snprintf(s_hint_buf, sizeof(s_hint_buf), "UP/DN choose  SEL next");
+      break;
+    case SCR_VALUE: {
       text_layer_set_font(s_main, safe_font(FONT_KEY_LECO_42_NUMBERS));
+      snprintf(s_top_buf, sizeof(s_top_buf),
+               s_setup_mode == MODE_DURATION ? "Duration" : "Until time");
+      if (s_setup_mode == MODE_UNTIL) {
+        snprintf(s_main_buf, sizeof(s_main_buf), "%02lu:%02lu",
+                 (unsigned long)(s_val_min / 60), (unsigned long)(s_val_min % 60));
+      } else {
+        snprintf(s_main_buf, sizeof(s_main_buf), "%lu:%02lu",
+                 (unsigned long)(s_val_min / 60), (unsigned long)(s_val_min % 60));
+      }
+      if (s_setup_mode == MODE_UNTIL) {
+        time_t now = time(NULL);
+        struct tm *lt = localtime(&now);
+        snprintf(s_sub_buf, sizeof(s_sub_buf), "now %02d:%02d", lt->tm_hour, lt->tm_min);
+      } else {
+        snprintf(s_sub_buf, sizeof(s_sub_buf), "hours : minutes");
+      }
+      snprintf(s_hint_buf, sizeof(s_hint_buf), "UP/DN 5 min  SEL next");
+      break;
     }
-
-    time_t et = (time_t)s_state.end_time;
-    struct tm *etm = localtime(&et);
-    char end_buf[8];
-    strftime(end_buf, sizeof(end_buf), "%H:%M", etm);
-    uint32_t interval = effective_interval(s_state.duration, s_state.vibe_min);
-    char vib_buf[24];
-    if (interval == 0) {
-      snprintf(vib_buf, sizeof(vib_buf), "vib off");
-    } else if (interval % 60 == 0) {
-      snprintf(vib_buf, sizeof(vib_buf), "vib %lu m", (unsigned long)(interval / 60));
-    } else {
-      snprintf(vib_buf, sizeof(vib_buf), "vib %lu s", (unsigned long)interval);
+    case SCR_VIBE: {
+      text_layer_set_font(s_main, safe_font(FONT_KEY_GOTHIC_28_BOLD));
+      uint8_t v = k_vibe_options[s_vibe_idx];
+      uint32_t dur = s_vibe_from_run ? s_state.duration : prospective_secs();
+      uint32_t interval = effective_interval(dur, v);
+      char ib[24];
+      format_interval(interval, ib, sizeof(ib));
+      if (s_vibe_from_run) {
+        int32_t rem = state_remaining();
+        char rb[16];
+        format_remaining(rem > 0 ? rem : 0, rb, sizeof(rb));
+        snprintf(s_top_buf, sizeof(s_top_buf), "left %s", rb);
+      } else {
+        snprintf(s_top_buf, sizeof(s_top_buf), "Vibe interval");
+      }
+      if (v == VIBE_OFF) {
+        snprintf(s_main_buf, sizeof(s_main_buf), "off");
+        snprintf(s_sub_buf, sizeof(s_sub_buf), "no reminder vibes");
+      } else if (v == VIBE_AUTO) {
+        snprintf(s_main_buf, sizeof(s_main_buf), "Auto");
+        snprintf(s_sub_buf, sizeof(s_sub_buf), "vibrates every %s", ib);
+      } else {
+        snprintf(s_main_buf, sizeof(s_main_buf), "%lu min", (unsigned long)v);
+        snprintf(s_sub_buf, sizeof(s_sub_buf), "vibrates every %s", ib);
+      }
+      snprintf(s_hint_buf, sizeof(s_hint_buf),
+               s_vibe_from_run ? "UP/DN test  SEL back" : "UP/DN test  SEL start");
+      break;
     }
-    snprintf(s_sub_buf, sizeof(s_sub_buf), "ends %s | %s", end_buf, vib_buf);
-
-    if (s_state.finished) {
-      snprintf(s_hint_buf, sizeof(s_hint_buf), "SEL restart  DN clear");
-    } else if (s_state.running) {
-      snprintf(s_hint_buf, sizeof(s_hint_buf), "SEL pause  UP rst  DN +1m");
-    } else {
-      snprintf(s_hint_buf, sizeof(s_hint_buf), "SEL resume  UP rst  DN +1m");
+    case SCR_RUN: {
+      int done = s_state.finished || state_remaining() <= 0;
+      text_layer_set_font(s_main, safe_font(done ? FONT_KEY_BITHAM_30_BLACK : FONT_KEY_LECO_42_NUMBERS));
+      time_t now = time(NULL);
+      struct tm *lt = localtime(&now);
+      strftime(s_top_buf, sizeof(s_top_buf), "%H:%M", lt);
+      int32_t rem = state_remaining();
+      if (done) {
+        snprintf(s_main_buf, sizeof(s_main_buf), "DONE");
+      } else {
+        format_remaining(rem, s_main_buf, sizeof(s_main_buf));
+      }
+      char ib[24];
+      format_interval(effective_interval(s_state.duration, s_state.vibe_min), ib, sizeof(ib));
+      if (s_state.finished) {
+        snprintf(s_sub_buf, sizeof(s_sub_buf), "done | vib %s", ib);
+      } else if (s_state.running) {
+        time_t et = (time_t)s_state.end_time;
+        struct tm *etm = localtime(&et);
+        char end_buf[8];
+        strftime(end_buf, sizeof(end_buf), "%H:%M", etm);
+        snprintf(s_sub_buf, sizeof(s_sub_buf), "ends %s | vib %s", end_buf, ib);
+      } else {
+        snprintf(s_sub_buf, sizeof(s_sub_buf), "paused | vib %s", ib);
+      }
+      if (s_state.finished) {
+        snprintf(s_hint_buf, sizeof(s_hint_buf), "any key hush  SEL clear");
+      } else if (s_state.running) {
+        snprintf(s_hint_buf, sizeof(s_hint_buf), "SEL pause UP vibe BK stop");
+      } else {
+        snprintf(s_hint_buf, sizeof(s_hint_buf), "SEL resume UP vibe BK stop");
+      }
+      break;
     }
-    apply_row_highlight(-1);
-  } else {
-    snprintf(s_top_buf, sizeof(s_top_buf), "Mode: %s",
-             s_setup_mode == MODE_DURATION ? "Duration" : "Until time");
-    if (s_setup_mode == MODE_UNTIL) {
-      snprintf(s_main_buf, sizeof(s_main_buf), "%02lu:%02lu",
-               (unsigned long)(s_val_min / 60), (unsigned long)(s_val_min % 60));
-    } else {
-      snprintf(s_main_buf, sizeof(s_main_buf), "%lu:%02lu",
-               (unsigned long)(s_val_min / 60), (unsigned long)(s_val_min % 60));
+    case SCR_STOP: {
+      text_layer_set_font(s_main, safe_font(FONT_KEY_LECO_42_NUMBERS));
+      snprintf(s_top_buf, sizeof(s_top_buf), "Stop timer?");
+      int32_t rem = state_remaining();
+      if (s_state.finished || rem <= 0) {
+        snprintf(s_main_buf, sizeof(s_main_buf), "DONE");
+      } else {
+        format_remaining(rem, s_main_buf, sizeof(s_main_buf));
+      }
+      snprintf(s_sub_buf, sizeof(s_sub_buf),
+               s_state.finished ? "already finished" : "timer still running");
+      snprintf(s_hint_buf, sizeof(s_hint_buf), "SEL stop   BACK keep");
+      break;
     }
-    text_layer_set_font(s_main, safe_font(FONT_KEY_LECO_42_NUMBERS));
-    uint8_t v = k_vibe_options[s_setup_vibe_idx];
-    uint32_t interval = effective_interval(s_val_min * 60, v);
-    if (v == VIBE_OFF) {
-      snprintf(s_sub_buf, sizeof(s_sub_buf), "Vibe: off");
-    } else if (v == VIBE_AUTO) {
-      if (interval >= 60) snprintf(s_sub_buf, sizeof(s_sub_buf), "Vibe: auto %lu m", (unsigned long)(interval / 60));
-      else snprintf(s_sub_buf, sizeof(s_sub_buf), "Vibe: auto %lu s", (unsigned long)interval);
-    } else {
-      snprintf(s_sub_buf, sizeof(s_sub_buf), "Vibe: %lu m", (unsigned long)v);
-    }
-    if (s_row == ROW_START) {
-      snprintf(s_hint_buf, sizeof(s_hint_buf), "SEL start timer");
-    } else {
-      snprintf(s_hint_buf, sizeof(s_hint_buf), "UP/DN edit  SEL next");
-    }
-    apply_row_highlight(s_row);
   }
   text_layer_set_text(s_top, s_top_buf);
   text_layer_set_text(s_main, s_main_buf);
@@ -207,22 +271,44 @@ static void update_display(void) {
   text_layer_set_text(s_hint, s_hint_buf);
 }
 
-static void refresh_clicks(void);
+// ----- end-of-timer alarm: vibrates until a button is pressed -----
+static void alarm_pulse(void *ctx) {
+  vibes_long_pulse();
+  s_alarm_timer = app_timer_register(1500, alarm_pulse, NULL);
+}
+static void alarm_start(void) {
+  if (s_alarm_timer) return;
+  vibes_long_pulse();
+  s_alarm_timer = app_timer_register(1500, alarm_pulse, NULL);
+}
+static void alarm_stop(void) {
+  if (s_alarm_timer) {
+    app_timer_cancel(s_alarm_timer);
+    s_alarm_timer = NULL;
+  }
+}
+
+// ----- vibe test on the vibe screen: vibrates until a button is pressed -----
+static void test_pulse(void *ctx) {
+  vibes_short_pulse();
+  s_test_timer = app_timer_register(1000, test_pulse, NULL);
+}
+static void test_start(void) {
+  test_stop();
+  vibes_short_pulse();
+  s_test_timer = app_timer_register(1000, test_pulse, NULL);
+}
+static void test_stop(void) {
+  if (s_test_timer) {
+    app_timer_cancel(s_test_timer);
+    s_test_timer = NULL;
+  }
+}
 
 static void start_timer(void) {
+  test_stop();
+  uint32_t secs = prospective_secs();
   time_t now = time(NULL);
-  uint32_t secs;
-  if (s_setup_mode == MODE_DURATION) {
-    secs = s_val_min * 60;
-    if (secs < 60) secs = 60;
-  } else {
-    struct tm *lt = localtime(&now);
-    int32_t target = (int32_t)s_val_min;
-    int32_t cur = lt->tm_hour * 60 + lt->tm_min;
-    int32_t diff = target - cur;
-    if (diff <= 0) diff += 24 * 60;
-    secs = (uint32_t)diff * 60;
-  }
   s_state.mode = (uint8_t)s_setup_mode;
   s_state.duration = secs;
   s_state.end_time = (int32_t)now + (int32_t)secs;
@@ -231,30 +317,31 @@ static void start_timer(void) {
   s_state.finished = 0;
   s_state.alerted = 0;
   s_state.pin_id = 0;
-  s_state.vibe_min = k_vibe_options[s_setup_vibe_idx];
+  s_state.vibe_min = k_vibe_options[s_vibe_idx];
   s_last_vibe_mark = 0;
   state_save();
   if (secs >= PIN_MIN_SECONDS) send_pin(secs);
-  s_screen = SCREEN_RUN;
-  s_row = ROW_VALUE;
+  s_screen = SCR_RUN;
+  s_vibe_from_run = 0;
   update_display();
   refresh_clicks();
 }
 
-static void restart_timer(void) {
-  time_t now = time(NULL);
-  s_state.end_time = (int32_t)now + (int32_t)s_state.duration;
-  s_state.running = 1;
-  s_state.finished = 0;
-  s_state.alerted = 0;
-  s_last_vibe_mark = 0;
+static void stop_timer(void) {
+  alarm_stop();
+  test_stop();
+  send_delete_pin();
+  memset(&s_state, 0, sizeof(s_state));
+  s_state.magic = STATE_MAGIC;
+  s_state.vibe_min = k_vibe_options[s_vibe_idx];
   state_save();
-  if (s_state.duration >= PIN_MIN_SECONDS) send_pin(s_state.duration);
+  s_screen = SCR_MODE;
+  s_vibe_from_run = 0;
   update_display();
+  refresh_clicks();
 }
 
 static void toggle_pause(void) {
-  if (s_state.finished) { restart_timer(); return; }
   time_t now = time(NULL);
   if (s_state.running) {
     int32_t rem = s_state.end_time - (int32_t)now;
@@ -271,46 +358,21 @@ static void toggle_pause(void) {
   update_display();
 }
 
-static void add_minute(void) {
-  if (s_state.finished) {
-    memset(&s_state, 0, sizeof(s_state));
-    s_state.magic = STATE_MAGIC;
-    s_state.vibe_min = k_vibe_options[s_setup_vibe_idx];
-    state_save();
-    send_delete_pin();
-    s_screen = SCREEN_SETUP;
-    update_display();
-    refresh_clicks();
-    return;
-  }
-  if (s_state.running) s_state.end_time += 60;
-  else s_state.paused_remaining += 60;
-  state_save();
-  update_display();
-}
-
-static void pulse_again(void *ctx) {
-  vibes_long_pulse();
-  s_pulse_timer = NULL;
-}
-
-static void pulse_first(void *ctx) {
-  vibes_double_pulse();
-  s_pulse_timer = app_timer_register(1500, pulse_again, NULL);
-}
-
 static void on_timer_end(void) {
   s_state.running = 0;
   s_state.finished = 1;
   s_state.alerted = 1;
   state_save();
-  vibes_long_pulse();
-  s_pulse_timer = app_timer_register(1200, pulse_first, NULL);
+  alarm_start();  // vibrates until a button is pressed
+  if (s_screen != SCR_RUN) {
+    s_screen = SCR_RUN;
+    refresh_clicks();
+  }
   update_display();
 }
 
 static void tick_handler(struct tm *tick_time, TimeUnits units_changed) {
-  if (s_screen == SCREEN_RUN && s_state.running && !s_state.finished) {
+  if (s_state.running && !s_state.finished) {
     time_t now = time(NULL);
     int32_t rem = s_state.end_time - (int32_t)now;
     if (rem <= 0) {
@@ -330,46 +392,21 @@ static void tick_handler(struct tm *tick_time, TimeUnits units_changed) {
   update_display();
 }
 
-// ----- run screen buttons -----
-static void run_select_click(ClickRecognizerRef r, void *ctx) { toggle_pause(); }
-static void run_up_click(ClickRecognizerRef r, void *ctx) { restart_timer(); }
-static void run_down_click(ClickRecognizerRef r, void *ctx) { add_minute(); }
-static void run_back_click(ClickRecognizerRef r, void *ctx) {
-  s_screen = SCREEN_SETUP;
-  s_row = ROW_MODE;
+// ----- SCR_MODE handlers -----
+static void mode_toggle(void) {
+  s_setup_mode = (s_setup_mode == MODE_DURATION) ? MODE_UNTIL : MODE_DURATION;
+  update_display();
+}
+static void mode_up(ClickRecognizerRef r, void *ctx) { mode_toggle(); }
+static void mode_down(ClickRecognizerRef r, void *ctx) { mode_toggle(); }
+static void mode_select(ClickRecognizerRef r, void *ctx) {
+  s_screen = SCR_VALUE;
   update_display();
   refresh_clicks();
 }
-
-// ----- setup screen buttons -----
-static void setup_adjust(int delta) {
-  if (s_row == ROW_MODE) {
-    s_setup_mode = (s_setup_mode == MODE_DURATION) ? MODE_UNTIL : MODE_DURATION;
-  } else if (s_row == ROW_VALUE) {
-    int32_t v = (int32_t)s_val_min + delta * 5;
-    while (v < 0) v += 1440;
-    v %= 1440;
-    s_val_min = (uint32_t)v;
-  } else if (s_row == ROW_VIBE) {
-    s_setup_vibe_idx = (s_setup_vibe_idx + delta + VIBE_OPTION_COUNT) % VIBE_OPTION_COUNT;
-  }
-  // ROW_START: nothing to adjust
-  update_display();
-}
-static void setup_up_click(ClickRecognizerRef r, void *ctx) { setup_adjust(+1); }
-static void setup_down_click(ClickRecognizerRef r, void *ctx) { setup_adjust(-1); }
-static void setup_select_click(ClickRecognizerRef r, void *ctx) {
-  if (s_row < ROW_COUNT - 1) {
-    s_row++;
-    update_display();
-  } else {
-    start_timer();
-  }
-}
-static void setup_select_long_click(ClickRecognizerRef r, void *ctx) { start_timer(); }
-static void setup_back_click(ClickRecognizerRef r, void *ctx) {
+static void mode_back(ClickRecognizerRef r, void *ctx) {
   if (s_state.duration > 0) {
-    s_screen = SCREEN_RUN;
+    s_screen = SCR_RUN;
     update_display();
     refresh_clicks();
   } else {
@@ -377,18 +414,140 @@ static void setup_back_click(ClickRecognizerRef r, void *ctx) {
   }
 }
 
-static void click_config_provider(void *context) {
-  if (s_screen == SCREEN_RUN) {
-    window_single_click_subscribe(BUTTON_ID_SELECT, run_select_click);
-    window_single_click_subscribe(BUTTON_ID_UP, run_up_click);
-    window_single_click_subscribe(BUTTON_ID_DOWN, run_down_click);
-    window_single_click_subscribe(BUTTON_ID_BACK, run_back_click);
+// ----- SCR_VALUE handlers -----
+static void value_adjust(int delta) {
+  int32_t v = (int32_t)s_val_min + delta * 5;
+  while (v < 0) v += 1440;
+  v %= 1440;
+  s_val_min = (uint32_t)v;
+  update_display();
+}
+static void value_up(ClickRecognizerRef r, void *ctx) { value_adjust(1); }
+static void value_down(ClickRecognizerRef r, void *ctx) { value_adjust(-1); }
+static void value_select(ClickRecognizerRef r, void *ctx) {
+  s_vibe_from_run = 0;
+  s_screen = SCR_VIBE;
+  test_start();  // test vibe: vibrates until a button is pressed
+  update_display();
+  refresh_clicks();
+}
+static void value_back(ClickRecognizerRef r, void *ctx) {
+  s_screen = SCR_MODE;
+  update_display();
+  refresh_clicks();
+}
+
+// ----- SCR_VIBE handlers -----
+static void vibe_adjust(int delta) {
+  s_vibe_idx = (s_vibe_idx + delta + VIBE_OPTION_COUNT) % VIBE_OPTION_COUNT;
+  if (s_vibe_from_run) {
+    s_state.vibe_min = k_vibe_options[s_vibe_idx];
+    uint32_t interval = effective_interval(s_state.duration, s_state.vibe_min);
+    uint32_t elapsed = s_state.duration - (uint32_t)state_remaining();
+    s_last_vibe_mark = interval ? elapsed / interval : 0;
+    state_save();
+  }
+  test_start();  // re-test: vibrates until the next button press
+  update_display();
+}
+static void vibe_up(ClickRecognizerRef r, void *ctx) { vibe_adjust(1); }
+static void vibe_down(ClickRecognizerRef r, void *ctx) { vibe_adjust(-1); }
+static void vibe_select(ClickRecognizerRef r, void *ctx) {
+  test_stop();
+  if (s_vibe_from_run) {
+    s_vibe_from_run = 0;
+    s_screen = SCR_RUN;
+    update_display();
+    refresh_clicks();
   } else {
-    window_single_repeating_click_subscribe(BUTTON_ID_UP, 150, setup_up_click);
-    window_single_repeating_click_subscribe(BUTTON_ID_DOWN, 150, setup_down_click);
-    window_single_click_subscribe(BUTTON_ID_SELECT, setup_select_click);
-    window_long_click_subscribe(BUTTON_ID_SELECT, 600, setup_select_long_click, NULL);
-    window_single_click_subscribe(BUTTON_ID_BACK, setup_back_click);
+    start_timer();
+  }
+}
+static void vibe_back(ClickRecognizerRef r, void *ctx) {
+  test_stop();
+  if (s_vibe_from_run) {
+    s_vibe_from_run = 0;
+    s_screen = SCR_RUN;
+  } else {
+    s_screen = SCR_VALUE;
+  }
+  update_display();
+  refresh_clicks();
+}
+
+// ----- shared: long SELECT in the setup flow starts the timer -----
+static void setup_start_long(ClickRecognizerRef r, void *ctx) { start_timer(); }
+
+// ----- SCR_RUN handlers -----
+static void run_select(ClickRecognizerRef r, void *ctx) {
+  if (s_state.finished) {
+    alarm_stop();
+    stop_timer();
+    return;
+  }
+  toggle_pause();
+}
+static void run_up(ClickRecognizerRef r, void *ctx) {
+  if (s_state.finished) { alarm_stop(); return; }
+  s_vibe_from_run = 1;
+  s_vibe_idx = 0;
+  for (int i = 0; i < VIBE_OPTION_COUNT; i++) {
+    if (k_vibe_options[i] == s_state.vibe_min) s_vibe_idx = i;
+  }
+  s_screen = SCR_VIBE;
+  test_start();  // test vibe while the timer keeps running
+  update_display();
+  refresh_clicks();
+}
+static void run_back(ClickRecognizerRef r, void *ctx) {
+  if (s_state.finished) { alarm_stop(); return; }
+  s_screen = SCR_STOP;  // timer keeps running on the confirmation screen
+  update_display();
+  refresh_clicks();
+}
+
+// ----- SCR_STOP handlers -----
+static void stop_select(ClickRecognizerRef r, void *ctx) { stop_timer(); }
+static void stop_back(ClickRecognizerRef r, void *ctx) {
+  s_screen = SCR_RUN;
+  update_display();
+  refresh_clicks();
+}
+
+static void click_config_provider(void *context) {
+  switch (s_screen) {
+    case SCR_MODE:
+      window_single_repeating_click_subscribe(BUTTON_ID_UP, 150, mode_up);
+      window_single_repeating_click_subscribe(BUTTON_ID_DOWN, 150, mode_down);
+      window_single_click_subscribe(BUTTON_ID_SELECT, mode_select);
+      window_long_click_subscribe(BUTTON_ID_SELECT, 600, setup_start_long, NULL);
+      window_single_click_subscribe(BUTTON_ID_BACK, mode_back);
+      break;
+    case SCR_VALUE:
+      window_single_repeating_click_subscribe(BUTTON_ID_UP, 150, value_up);
+      window_single_repeating_click_subscribe(BUTTON_ID_DOWN, 150, value_down);
+      window_single_click_subscribe(BUTTON_ID_SELECT, value_select);
+      window_long_click_subscribe(BUTTON_ID_SELECT, 600, setup_start_long, NULL);
+      window_single_click_subscribe(BUTTON_ID_BACK, value_back);
+      break;
+    case SCR_VIBE:
+      window_single_repeating_click_subscribe(BUTTON_ID_UP, 150, vibe_up);
+      window_single_repeating_click_subscribe(BUTTON_ID_DOWN, 150, vibe_down);
+      window_single_click_subscribe(BUTTON_ID_SELECT, vibe_select);
+      if (!s_vibe_from_run) {
+        window_long_click_subscribe(BUTTON_ID_SELECT, 600, setup_start_long, NULL);
+      }
+      window_single_click_subscribe(BUTTON_ID_BACK, vibe_back);
+      break;
+    case SCR_RUN:
+      window_single_click_subscribe(BUTTON_ID_SELECT, run_select);
+      window_single_click_subscribe(BUTTON_ID_UP, run_up);
+      window_single_click_subscribe(BUTTON_ID_BACK, run_back);
+      break;
+    case SCR_STOP:
+      window_single_click_subscribe(BUTTON_ID_SELECT, stop_select);
+      window_single_click_subscribe(BUTTON_ID_BACK, stop_back);
+      break;
   }
 }
 
@@ -449,11 +608,11 @@ static void init(void) {
     s_state.finished = 1;
     state_save();
   }
-  s_setup_vibe_idx = 0;
+  s_vibe_idx = 0;
   for (int i = 0; i < VIBE_OPTION_COUNT; i++) {
-    if (k_vibe_options[i] == s_state.vibe_min) s_setup_vibe_idx = i;
+    if (k_vibe_options[i] == s_state.vibe_min) s_vibe_idx = i;
   }
-  s_screen = (s_state.duration > 0) ? SCREEN_RUN : SCREEN_SETUP;
+  s_screen = (s_state.duration > 0) ? SCR_RUN : SCR_MODE;
 
   s_window = window_create();
   window_set_background_color(s_window, GColorBlack);
@@ -473,15 +632,15 @@ static void init(void) {
   if (s_state.finished && !s_state.alerted) {
     s_state.alerted = 1;
     state_save();
-    vibes_long_pulse();
-    vibes_short_pulse();
+    alarm_start();  // vibrates until a button is pressed
   }
 }
 
 static void deinit(void) {
   state_save();
   tick_timer_service_unsubscribe();
-  if (s_pulse_timer) app_timer_cancel(s_pulse_timer);
+  alarm_stop();
+  test_stop();
   window_destroy(s_window);
 }
 
