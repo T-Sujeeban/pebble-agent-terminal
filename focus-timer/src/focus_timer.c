@@ -52,6 +52,7 @@ static const uint8_t k_vibe_options[] = { VIBE_AUTO, VIBE_OFF, 1, 2, 5, 10, 15, 
 #define VIBE_OPTION_COUNT ((int)(sizeof(k_vibe_options) / sizeof(k_vibe_options[0])))
 
 static void refresh_clicks(void);
+static void test_stop(void);
 
 // fonts_get_system_font() returns NULL for fonts the firmware doesn't bundle;
 // passing NULL to text_layer_set_font() hard-faults, so always fall back.
