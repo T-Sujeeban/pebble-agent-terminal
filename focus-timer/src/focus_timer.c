@@ -53,10 +53,11 @@ static uint32_t s_vibe_cycle = 0;    // escalation step of the running vibration
 
 static const uint32_t k_vibe_options[] = { VIBE_AUTO, VIBE_OFF, 30, 60, 90, 120, 150, 180, 300, 600, 900, 1800 };
 #define VIBE_OPTION_COUNT ((int)(sizeof(k_vibe_options) / sizeof(k_vibe_options[0])))
-#define APP_VERSION "1.14.0"
+#define APP_VERSION "1.15.0"
 
 static void refresh_clicks(void);
 static void test_stop(void);
+static void update_display(void);
 
 // fonts_get_system_font() returns NULL for fonts the firmware doesn't bundle;
 // passing NULL to text_layer_set_font() hard-faults, so always fall back.
@@ -248,7 +249,7 @@ static void update_display(void) {
         snprintf(s_sub_buf, sizeof(s_sub_buf), "paused | vib %s", ib);
       }
       if (s_state.finished) {
-        snprintf(s_hint_buf, sizeof(s_hint_buf), "any key hush  SEL clear");
+        snprintf(s_hint_buf, sizeof(s_hint_buf), "SEL clear");
       } else if (s_state.running) {
         snprintf(s_hint_buf, sizeof(s_hint_buf), "SEL pause UP vibe BK stop");
       } else {
@@ -270,6 +271,9 @@ static void update_display(void) {
       snprintf(s_hint_buf, sizeof(s_hint_buf), "SEL stop   BACK keep");
       break;
     }
+  }
+  if (s_alarm_active || s_test_active) {
+    snprintf(s_hint_buf, sizeof(s_hint_buf), "%s", "PRESS ANY BUTTON");
   }
   text_layer_set_text(s_top, s_top_buf);
   text_layer_set_text(s_main, s_main_buf);
@@ -320,7 +324,6 @@ static void test_pulse(void *ctx) {
   s_test_timer = app_timer_register(VIBE_CYCLE_MS, test_pulse, NULL);
 }
 static void test_start(void) {
-  alarm_stop();   // reached via a button press: hush any interval alert first
   test_stop();
   s_test_active = 1;
   s_vibe_cycle = 0;
@@ -334,6 +337,17 @@ static void test_stop(void) {
     s_test_timer = NULL;
   }
   // no vibes_cancel() call: see alarm_stop()
+}
+
+// While an alert (end alarm, interval alert or vibe test) is vibrating, any
+// button press must ONLY hush it and dismiss the "press any button" message:
+// the button's normal action is swallowed.
+static uint8_t hush_if_alerting(void) {
+  if (!s_alarm_active && !s_test_active) return 0;
+  alarm_stop();
+  test_stop();
+  update_display();
+  return 1;
 }
 
 static void start_timer(void) {
@@ -487,6 +501,7 @@ static void value_back(ClickRecognizerRef r, void *ctx) {
 
 // ----- SCR_VIBE handlers -----
 static void vibe_adjust(int delta) {
+  if (hush_if_alerting()) return;  // while vibrating, a button only hushes
   s_vibe_idx = (s_vibe_idx + delta + VIBE_OPTION_COUNT) % VIBE_OPTION_COUNT;
   if (s_vibe_from_run) {
     s_state.vibe_sec = k_vibe_options[s_vibe_idx];
@@ -501,7 +516,7 @@ static void vibe_adjust(int delta) {
 static void vibe_up(ClickRecognizerRef r, void *ctx) { vibe_adjust(1); }
 static void vibe_down(ClickRecognizerRef r, void *ctx) { vibe_adjust(-1); }
 static void vibe_select(ClickRecognizerRef r, void *ctx) {
-  alarm_stop();  // any button hushes a running alarm / interval alert
+  if (hush_if_alerting()) return;  // while vibrating, a button only hushes
   test_stop();
   if (s_vibe_from_run) {
     s_vibe_from_run = 0;
@@ -513,7 +528,7 @@ static void vibe_select(ClickRecognizerRef r, void *ctx) {
   }
 }
 static void vibe_back(ClickRecognizerRef r, void *ctx) {
-  alarm_stop();  // any button hushes a running alarm / interval alert
+  if (hush_if_alerting()) return;  // while vibrating, a button only hushes
   test_stop();
   if (s_vibe_from_run) {
     s_vibe_from_run = 0;
@@ -530,7 +545,7 @@ static void setup_start_long(ClickRecognizerRef r, void *ctx) { start_timer(); }
 
 // ----- SCR_RUN handlers -----
 static void run_select(ClickRecognizerRef r, void *ctx) {
-  alarm_stop();  // any button hushes a running alarm / interval alert
+  if (hush_if_alerting()) return;  // while vibrating, a button only hushes
   if (s_state.finished) {
     stop_timer();
     return;
@@ -538,7 +553,7 @@ static void run_select(ClickRecognizerRef r, void *ctx) {
   toggle_pause();
 }
 static void run_up(ClickRecognizerRef r, void *ctx) {
-  alarm_stop();  // any button hushes a running alarm / interval alert
+  if (hush_if_alerting()) return;  // while vibrating, a button only hushes
   if (s_state.finished) { return; }
   s_vibe_from_run = 1;
   s_vibe_idx = 0;
@@ -551,7 +566,7 @@ static void run_up(ClickRecognizerRef r, void *ctx) {
   refresh_clicks();
 }
 static void run_back(ClickRecognizerRef r, void *ctx) {
-  alarm_stop();  // any button hushes a running alarm / interval alert
+  if (hush_if_alerting()) return;  // while vibrating, a button only hushes
   if (s_state.finished) { return; }
   s_screen = SCR_STOP;  // timer keeps running on the confirmation screen
   update_display();
@@ -559,9 +574,12 @@ static void run_back(ClickRecognizerRef r, void *ctx) {
 }
 
 // ----- SCR_STOP handlers -----
-static void stop_select(ClickRecognizerRef r, void *ctx) { stop_timer(); }
+static void stop_select(ClickRecognizerRef r, void *ctx) {
+  if (hush_if_alerting()) return;  // while vibrating, a button only hushes
+  stop_timer();
+}
 static void stop_back(ClickRecognizerRef r, void *ctx) {
-  alarm_stop();  // any button hushes a running alarm / interval alert
+  if (hush_if_alerting()) return;  // while vibrating, a button only hushes
   s_screen = SCR_RUN;
   update_display();
   refresh_clicks();
