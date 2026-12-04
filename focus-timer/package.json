@@ -1,7 +1,7 @@
 {
   "name": "focus-timer",
   "author": "Sujeeban Thuraisamy",
-  "version": "1.11.0",
+  "version": "1.12.0",
   "keywords": [
     "pebble-app",
     "timer",
@@ -32,7 +32,7 @@
       "media": []
     },
     "capabilities": [],
-    "versionLabel": "1.11.0",
+    "versionLabel": "1.12.0",
     "manifestVersion": 1
   }
 }

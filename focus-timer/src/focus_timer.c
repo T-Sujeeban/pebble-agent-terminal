@@ -53,7 +53,7 @@ static uint32_t s_vibe_cycle = 0;    // escalation step of the running vibration
 
 static const uint32_t k_vibe_options[] = { VIBE_AUTO, VIBE_OFF, 30, 60, 90, 120, 150, 180, 300, 600, 900, 1800 };
 #define VIBE_OPTION_COUNT ((int)(sizeof(k_vibe_options) / sizeof(k_vibe_options[0])))
-#define APP_VERSION "1.11.0"
+#define APP_VERSION "1.12.0"
 
 static void refresh_clicks(void);
 static void test_stop(void);
@@ -219,7 +219,7 @@ static void update_display(void) {
         snprintf(s_sub_buf, sizeof(s_sub_buf), "vibrates every %s", ib);
       }
       snprintf(s_hint_buf, sizeof(s_hint_buf),
-               s_vibe_from_run ? "UP/DN test  SEL back" : "UP/DN test  SEL start");
+               s_vibe_from_run ? "UP/DN test  SEL back" : "UP/DN set   SEL start");
       break;
     }
     case SCR_RUN: {
@@ -473,7 +473,7 @@ static void value_down(ClickRecognizerRef r, void *ctx) { value_adjust(-1); }
 static void value_select(ClickRecognizerRef r, void *ctx) {
   s_vibe_from_run = 0;
   s_screen = SCR_VIBE;
-  test_start();  // test vibe: vibrates until a button is pressed
+  // no test vibration here: this screen is only for deciding the interval
   update_display();
   refresh_clicks();
 }
@@ -493,7 +493,7 @@ static void vibe_adjust(int delta) {
     s_last_vibe_mark = interval ? elapsed / interval : 0;
     state_save();
   }
-  test_start();  // re-test: vibrates until the next button press
+  if (s_vibe_from_run) test_start();  // re-test only when opened from the run screen
   update_display();
 }
 static void vibe_up(ClickRecognizerRef r, void *ctx) { vibe_adjust(1); }
