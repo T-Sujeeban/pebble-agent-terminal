@@ -47,13 +47,13 @@ static int s_vibe_from_run = 0;   // vibe screen opened from the run screen
 static uint32_t s_last_vibe_mark = 0;
 static AppTimer *s_alarm_timer = NULL;  // end-of-timer alarm: vibrates until a button is pressed
 static AppTimer *s_test_timer = NULL;   // vibe test on the vibe screen: vibrates until a button is pressed
-static uint8_t s_alarm_active = 0;   // 1 while the end alarm should keep vibrating
+static uint8_t s_alarm_active = 0;   // 1 while the end alarm / interval alert should keep vibrating
 static uint8_t s_test_active = 0;    // 1 while the vibe test should keep vibrating
 static uint32_t s_vibe_cycle = 0;    // escalation step of the running vibration
 
 static const uint32_t k_vibe_options[] = { VIBE_AUTO, VIBE_OFF, 30, 60, 90, 120, 150, 180, 300, 600, 900, 1800 };
 #define VIBE_OPTION_COUNT ((int)(sizeof(k_vibe_options) / sizeof(k_vibe_options[0])))
-#define APP_VERSION "1.13.0"
+#define APP_VERSION "1.14.0"
 
 static void refresh_clicks(void);
 static void test_stop(void);
@@ -320,6 +320,7 @@ static void test_pulse(void *ctx) {
   s_test_timer = app_timer_register(VIBE_CYCLE_MS, test_pulse, NULL);
 }
 static void test_start(void) {
+  alarm_stop();   // reached via a button press: hush any interval alert first
   test_stop();
   s_test_active = 1;
   s_vibe_cycle = 0;
@@ -426,7 +427,7 @@ static void tick_handler(struct tm *tick_time, TimeUnits units_changed) {
       uint32_t mark = elapsed / interval;
       if (mark > s_last_vibe_mark) {
         s_last_vibe_mark = mark;
-        vibes_short_pulse();
+        alarm_start();  // interval alert: escalating vibration until a button is pressed
       }
     }
   }
@@ -500,6 +501,7 @@ static void vibe_adjust(int delta) {
 static void vibe_up(ClickRecognizerRef r, void *ctx) { vibe_adjust(1); }
 static void vibe_down(ClickRecognizerRef r, void *ctx) { vibe_adjust(-1); }
 static void vibe_select(ClickRecognizerRef r, void *ctx) {
+  alarm_stop();  // any button hushes a running alarm / interval alert
   test_stop();
   if (s_vibe_from_run) {
     s_vibe_from_run = 0;
@@ -511,6 +513,7 @@ static void vibe_select(ClickRecognizerRef r, void *ctx) {
   }
 }
 static void vibe_back(ClickRecognizerRef r, void *ctx) {
+  alarm_stop();  // any button hushes a running alarm / interval alert
   test_stop();
   if (s_vibe_from_run) {
     s_vibe_from_run = 0;
@@ -527,15 +530,16 @@ static void setup_start_long(ClickRecognizerRef r, void *ctx) { start_timer(); }
 
 // ----- SCR_RUN handlers -----
 static void run_select(ClickRecognizerRef r, void *ctx) {
+  alarm_stop();  // any button hushes a running alarm / interval alert
   if (s_state.finished) {
-    alarm_stop();
     stop_timer();
     return;
   }
   toggle_pause();
 }
 static void run_up(ClickRecognizerRef r, void *ctx) {
-  if (s_state.finished) { alarm_stop(); return; }
+  alarm_stop();  // any button hushes a running alarm / interval alert
+  if (s_state.finished) { return; }
   s_vibe_from_run = 1;
   s_vibe_idx = 0;
   for (int i = 0; i < VIBE_OPTION_COUNT; i++) {
@@ -547,7 +551,8 @@ static void run_up(ClickRecognizerRef r, void *ctx) {
   refresh_clicks();
 }
 static void run_back(ClickRecognizerRef r, void *ctx) {
-  if (s_state.finished) { alarm_stop(); return; }
+  alarm_stop();  // any button hushes a running alarm / interval alert
+  if (s_state.finished) { return; }
   s_screen = SCR_STOP;  // timer keeps running on the confirmation screen
   update_display();
   refresh_clicks();
@@ -556,6 +561,7 @@ static void run_back(ClickRecognizerRef r, void *ctx) {
 // ----- SCR_STOP handlers -----
 static void stop_select(ClickRecognizerRef r, void *ctx) { stop_timer(); }
 static void stop_back(ClickRecognizerRef r, void *ctx) {
+  alarm_stop();  // any button hushes a running alarm / interval alert
   s_screen = SCR_RUN;
   update_display();
   refresh_clicks();
