@@ -53,7 +53,7 @@ static uint32_t s_vibe_cycle = 0;    // escalation step of the running vibration
 
 static const uint32_t k_vibe_options[] = { VIBE_AUTO, VIBE_OFF, 30, 60, 90, 120, 150, 180, 300, 600, 900, 1800 };
 #define VIBE_OPTION_COUNT ((int)(sizeof(k_vibe_options) / sizeof(k_vibe_options[0])))
-#define APP_VERSION "1.12.0"
+#define APP_VERSION "1.13.0"
 
 static void refresh_clicks(void);
 static void test_stop(void);
@@ -309,7 +309,8 @@ static void alarm_stop(void) {
     app_timer_cancel(s_alarm_timer);
     s_alarm_timer = NULL;
   }
-  vibes_cancel();
+  // no vibes_cancel() call: on current firmware it can permanently disable
+  // the motor until reboot, which killed the alarm after one pulse.
 }
 
 // ----- vibe test on the vibe screen: escalating vibration until a button is pressed -----
@@ -331,7 +332,7 @@ static void test_stop(void) {
     app_timer_cancel(s_test_timer);
     s_test_timer = NULL;
   }
-  vibes_cancel();
+  // no vibes_cancel() call: see alarm_stop()
 }
 
 static void start_timer(void) {
